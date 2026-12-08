@@ -928,6 +928,84 @@ static void copyAllSavesUSB(const save_entry_t* save, const char* dst_path, int 
 	show_message("%d/%d %s\n%s", done, done+err_count, _("Saves copied to:"), dst_path);
 }
 
+/*
+ * Bulk decrypted export/import of trophy sets.
+ *
+ * Apollo's per-set "Export/Import decrypted trophy files" act on ONE file of ONE set at a
+ * time. These two walk the whole trophy list instead, and deliberately use the very same
+ * folder layout as the per-set commands, APOLLO_USER_PATH "<title_id>_<dir_name>/", so the
+ * two kinds stay interchangeable: a set exported in bulk can be imported one by one, and
+ * the other way around.
+ *
+ * Nothing new happens to the image: for each set the mount is taken, the plain files are
+ * copied, and the mount is released, which is when the kernel re-seals it. This only
+ * repeats what a single set already does.
+ */
+static void bulkTrophyDecrypted(const save_entry_t* save, int all, int import)
+{
+	int done = 0, err_count = 0, skipped = 0;
+	char mount[ORBIS_SAVE_DATA_DIRNAME_DATA_MAXSIZE];
+	char mount_path[256];
+	char data_path[256];
+	char user_path[256];
+	uint64_t progress = 0;
+	list_node_t *node;
+	save_entry_t *item;
+	list_t *list = ((void**)save->dir_name)[0];
+
+	if (!list)
+		return;
+
+	snprintf(user_path, sizeof(user_path), APOLLO_USER_PATH, apollo_config.user_id);
+	init_progress_bar(import ? _("Importing all trophy files...") : _("Exporting all trophy files..."));
+
+	for (node = list_head(list); (item = list_get(node)); node = list_next(node))
+	{
+		update_progress_bar(progress++, list_count(list), item->name);
+		if (item->type != FILE_TYPE_TRP || !(all || item->flags & SAVE_FLAG_SELECTED))
+			continue;
+
+		snprintf(data_path, sizeof(data_path), "%s%s_%s/", user_path, item->title_id, item->dir_name);
+
+		/* on import, a set with no exported folder is left untouched rather than failed */
+		if (import && dir_exists(data_path) != SUCCESS)
+		{
+			skipped++;
+			continue;
+		}
+
+		if (!orbis_SaveMount(item, (item->flags & SAVE_FLAG_TROPHY), mount))
+		{
+			LOG("ERROR: can't mount '%s'", item->title_id);
+			err_count++;
+			continue;
+		}
+
+		snprintf(mount_path, sizeof(mount_path), APOLLO_SANDBOX_PATH, mount);
+
+		if (import)
+		{
+			LOG("Importing '%s' into <%s>...", data_path, mount_path);
+			(copy_directory(data_path, data_path, mount_path) == SUCCESS) ? done++ : err_count++;
+		}
+		else
+		{
+			mkdirs(data_path);
+			LOG("Exporting <%s> to '%s'...", mount_path, data_path);
+			(copy_directory(mount_path, mount_path, data_path) == SUCCESS) ? done++ : err_count++;
+		}
+
+		orbis_SaveUmount(mount);
+	}
+
+	end_progress_bar();
+
+	if (import)
+		show_message("%d/%d %s\n%d %s", done, done+err_count, _("Trophy sets imported (re-sealed)"), skipped, _("skipped (nothing exported)"));
+	else
+		show_message("%d/%d %s\n%s", done, done+err_count, _("Trophy sets exported to:"), user_path);
+}
+
 /* <folder><VMU file name>_<date>.dci, with the name made safe for FAT */
 static void get_vmu_dci_path(char* path, const char* filename)
 {
@@ -2053,6 +2131,17 @@ void execCodeCommand(code_entry_t* code, const char* codecmd)
 
 		case CMD_ZIP_TROPHY_USB:
 			exportTrophiesZip(codecmd[1] ? EXPORT_PATH_USB1 : EXPORT_PATH_USB0);
+			code->activated = 0;
+			break;
+
+		/* these two always act on every trophy set, so there is no "selected" flag to read */
+		case CMD_EXP_ALL_TROPHY_DEC:
+			bulkTrophyDecrypted(selected_entry, 1, 0);
+			code->activated = 0;
+			break;
+
+		case CMD_IMP_ALL_TROPHY_DEC:
+			bulkTrophyDecrypted(selected_entry, 1, 1);
 			code->activated = 0;
 			break;
 

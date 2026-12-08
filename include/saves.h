@@ -147,6 +147,11 @@ enum cmd_code_enum
     SFO_CHANGE_ACCOUNT_ID,
     SFO_REMOVE_PSID,
     SFO_CHANGE_TITLE_ID,
+
+// Bulk trophy commands (appended at the end on purpose: adding them anywhere
+// else would shift the numeric value of every command that follows)
+    CMD_EXP_ALL_TROPHY_DEC,
+    CMD_IMP_ALL_TROPHY_DEC,
 };
 
 // Save flags

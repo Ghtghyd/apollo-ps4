@@ -2769,6 +2769,7 @@ list_t * ReadTrophyList(const char* userPath)
 	list_t *list;
 	sqlite3 *db;
 	sqlite3_stmt *res;
+	char sce_path[256];
 
 	if ((db = open_sqlite_db(userPath)) == NULL)
 		return NULL;
@@ -2794,6 +2795,19 @@ list_t * ReadTrophyList(const char* userPath)
 	cmd = _createCmdCode(PATCH_COMMAND, CHAR_ICON_ZIP " ", _("Export all encrypted Trophies to .Zip"), CMD_CODE_NULL);
 	_createOptions(cmd, _("Save .Zip to USB"), CMD_ZIP_TROPHY_USB);
 	list_append(item->codes, cmd);
+
+	/* Bulk decrypted export/import, on HDD: the same folders the per-set commands use,
+	 * so no USB is needed and the files stay reachable over FTP. */
+	cmd = _createCmdCode(PATCH_NULL, NULL, NULL, CMD_CODE_NULL);
+	asprintf(&cmd->name, "----- " UTF8_CHAR_STAR " %s " UTF8_CHAR_STAR " -----", _("Decrypted files (all sets)"));
+	list_append(item->codes, cmd);
+
+	cmd = _createCmdCode(PATCH_COMMAND, CHAR_ICON_COPY " ", _("Export decrypted files of ALL Trophy sets"), CMD_EXP_ALL_TROPHY_DEC);
+	list_append(item->codes, cmd);
+
+	cmd = _createCmdCode(PATCH_COMMAND, CHAR_ICON_SIGN " ", _("Import decrypted files of ALL Trophy sets"), CMD_IMP_ALL_TROPHY_DEC);
+	list_append(item->codes, cmd);
+
 	list_append(list, item);
 
 	int rc = sqlite3_prepare_v2(db, "SELECT id, trophy_title_id, title FROM tbl_trophy_title WHERE status = 0", -1, &res, NULL);
@@ -2819,6 +2833,25 @@ list_t * ReadTrophyList(const char* userPath)
 
 	sqlite3_finalize(res);
 	sqlite3_close(db);
+
+	/* sce_trop holds TRPUSER.DAT, the per-user aggregate: a single file carrying one entry
+	 * per title. It is not a title, so the database never lists it and it cannot be picked
+	 * from the menu. It is added here by hand -- same folder layout, same sealedkey, so the
+	 * ordinary mount works on it unchanged -- which saves having to inject a fake row into
+	 * trophy_local.db just to make it show up, and having to restore the database after. */
+	snprintf(sce_path, sizeof(sce_path), TROPHY_PATH_HDD "sce_trop/trophy.img", apollo_config.user_id);
+	if (file_exists(sce_path) == SUCCESS)
+	{
+		item = _createSaveEntry(SAVE_FLAG_PS4 | SAVE_FLAG_TROPHY | SAVE_FLAG_HDD, CHAR_ICON_USER " ", "sce_trop (TRPUSER, all titles)");
+		item->blocks = -1;    /* no database row, so the per-set trophy query must match nothing */
+		item->path = strdup(userPath);
+		item->title_id = strdup("sce_trop");
+		item->dir_name = strdup("sce_trop");
+		item->type = FILE_TYPE_TRP;
+
+		LOG("[%s] F(%X) name '%s'", item->title_id, item->flags, item->name);
+		list_append(list, item);
+	}
 
 	return list;
 }
