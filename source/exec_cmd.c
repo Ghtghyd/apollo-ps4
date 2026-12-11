@@ -940,10 +940,28 @@ static void copyAllSavesUSB(const save_entry_t* save, const char* dst_path, int 
  * Nothing new happens to the image: for each set the mount is taken, the plain files are
  * copied, and the mount is released, which is when the kernel re-seals it. This only
  * repeats what a single set already does.
+ *
+ * Because that re-seal happens on EXPORT too (the mount alone is enough), a set that must
+ * stay byte-for-byte as it is cannot go through either bulk command. Those sets are listed
+ * here and are never mounted, in both directions; the per-set commands still work on them.
  */
+static const char* const bulk_trophy_never[] = {
+	"NPWR08516_00",    /* already synced: must not be mounted, exported or re-sealed */
+	NULL
+};
+
+static int bulkTrophyIsProtected(const char* title_id)
+{
+	for (int i = 0; bulk_trophy_never[i]; i++)
+		if (title_id && strcmp(title_id, bulk_trophy_never[i]) == 0)
+			return 1;
+
+	return 0;
+}
+
 static void bulkTrophyDecrypted(const save_entry_t* save, int all, int import)
 {
-	int done = 0, err_count = 0, skipped = 0;
+	int done = 0, err_count = 0, skipped = 0, protected_sets = 0;
 	char mount[ORBIS_SAVE_DATA_DIRNAME_DATA_MAXSIZE];
 	char mount_path[256];
 	char data_path[256];
@@ -964,6 +982,14 @@ static void bulkTrophyDecrypted(const save_entry_t* save, int all, int import)
 		update_progress_bar(progress++, list_count(list), item->name);
 		if (item->type != FILE_TYPE_TRP || !(all || item->flags & SAVE_FLAG_SELECTED))
 			continue;
+
+		/* before anything else: no path is built, no folder is created, no mount is taken */
+		if (bulkTrophyIsProtected(item->title_id))
+		{
+			LOG("Protected set '%s' left alone", item->title_id);
+			protected_sets++;
+			continue;
+		}
 
 		snprintf(data_path, sizeof(data_path), "%s%s_%s/", user_path, item->title_id, item->dir_name);
 
@@ -1001,9 +1027,9 @@ static void bulkTrophyDecrypted(const save_entry_t* save, int all, int import)
 	end_progress_bar();
 
 	if (import)
-		show_message("%d/%d %s\n%d %s", done, done+err_count, _("Trophy sets imported (re-sealed)"), skipped, _("skipped (nothing exported)"));
+		show_message("%d/%d %s\n%d %s\n%d %s", done, done+err_count, _("Trophy sets imported (re-sealed)"), skipped, _("skipped (nothing exported)"), protected_sets, _("protected (never touched)"));
 	else
-		show_message("%d/%d %s\n%s", done, done+err_count, _("Trophy sets exported to:"), user_path);
+		show_message("%d/%d %s\n%s\n%d %s", done, done+err_count, _("Trophy sets exported to:"), user_path, protected_sets, _("protected (never touched)"));
 }
 
 /* <folder><VMU file name>_<date>.dci, with the name made safe for FAT */
